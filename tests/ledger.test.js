@@ -63,6 +63,21 @@ test("individual field rules", () => {
   assert.equal(validateDraft({ ...good, category: "food" }).errors.category, "Choose a category.");
 });
 
+test("validation and storage can use custom categories supplied by the app", () => {
+  const names = ["Food", "Other", "Coffee"];
+  const draft = { amount: "3.50", date: TODAY, description: "Flat white", category: "Coffee" };
+  assert.equal(validateDraft(draft, names).ok, true);
+
+  const stored = JSON.stringify({ version: 1, nextId: 2, expenses: [{ id: 1, amountCents: 350, date: TODAY, description: "Flat white", category: "Coffee" }] });
+  assert.equal(parseLedger(stored).ok, false, "unknown without the custom category list");
+  assert.deepEqual(parseLedger(stored, names).ledger.expenses[0].category, "Coffee");
+  assert.deepEqual(categoryTotals(parseLedger(stored, names).ledger.expenses, names), [
+    { category: "Food", cents: 0 },
+    { category: "Other", cents: 0 },
+    { category: "Coffee", cents: 350 },
+  ]);
+});
+
 test("markup in a description is kept as plain text", () => {
   const result = validateDraft({ amount: "1", date: TODAY, description: "<b>bold</b> & <img src=x onerror=alert(1)>", category: "Other" });
   assert.equal(result.fields.description, "<b>bold</b> & <img src=x onerror=alert(1)>");

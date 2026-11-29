@@ -52,6 +52,7 @@
 .c-entertainment { --c: var(--cat-entertainment); }
 .c-health { --c: var(--cat-health); }
 .c-other { --c: var(--cat-other); }
+.c-custom { --c: var(--cat-other); }
 
 /* ---- base ------------------------------------------------------------------------------ */
 
@@ -407,6 +408,31 @@ h1::before {
 .key {
   display: inline-block;
   width: 2ch;
+  color: var(--muted);
+}
+
+/* ---- category list -------------------------------------------------------------------- */
+
+.category-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.category-item {
+  display: grid;
+  grid-template-columns: auto 2ch minmax(0, 1fr) auto;
+  gap: 1ch;
+  align-items: baseline;
+  padding: 0.3rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.category-item:last-child {
+  border-bottom: 0;
+}
+
+.category-kind {
   color: var(--muted);
 }
 

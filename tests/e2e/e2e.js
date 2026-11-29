@@ -8,6 +8,7 @@ import { UNLOCKED_KEY } from "../../public/js/lock.js";
 
 const TODAY = "2026-04-08"; // a Wednesday
 const LEDGER_KEY = "expense-tracker.e2e.ledger.v1";
+const CATEGORIES_KEY = "expense-tracker.e2e.categories.v1";
 const THEME_KEY = "expense-tracker.theme";
 const APP = `../../public/index.html?profile=e2e&today=${TODAY}`;
 
@@ -123,6 +124,7 @@ const legend = () => $$(".legend tbody tr").map((row) => [row.dataset.category, 
 const formValues = () => ["#amount", "#date", "#description", "#category"].map((selector) => $(selector).value);
 const stored = () => JSON.parse(localStorage.getItem(LEDGER_KEY));
 const backupKeys = () => Object.keys(localStorage).filter((key) => key.startsWith(`${LEDGER_KEY}.backup-`));
+const categoryBackupKeys = () => Object.keys(localStorage).filter((key) => key.startsWith(`${CATEGORIES_KEY}.backup-`));
 
 async function openDeleteDialog(description) {
   rowFor(description).querySelector("button").click();
@@ -142,7 +144,7 @@ const FIXTURE_TOTALS = { today: "$0.20", week: "$2.30", month: "$3.30", all: "$7
 
 const themeBefore = localStorage.getItem(THEME_KEY);
 const unlockedBefore = sessionStorage.getItem(UNLOCKED_KEY); // this page and the app share one tab's session
-for (const key of [LEDGER_KEY, ...backupKeys()]) localStorage.removeItem(key);
+for (const key of [LEDGER_KEY, CATEGORIES_KEY, ...backupKeys(), ...categoryBackupKeys()]) localStorage.removeItem(key);
 sessionStorage.removeItem(UNLOCKED_KEY);
 
 await section("PIN page", async () => {
@@ -239,6 +241,32 @@ await section("The form rejects bad input and keeps what was typed", async () =>
   check("nothing was saved", localStorage.getItem(LEDGER_KEY), null);
 });
 
+await section("Custom categories", async () => {
+  await go("#/categories", "Categories");
+  check("the built-in categories are listed", $$(".category-item .category-name").slice(0, 7).map((item) => item.textContent), ["Food", "Transport", "Bills", "Shopping", "Entertainment", "Health", "Other"]);
+  check("they are marked as built-in", $$(".category-item .category-kind").slice(0, 7).map((item) => item.textContent), Array(7).fill("built-in"));
+
+  type("#new-category", "  Coffee   beans  ");
+  $("#category-form").requestSubmit();
+  check("adding a category confirms it", text("#status"), "Added category Coffee beans.");
+  check("the custom category is saved separately", JSON.parse(localStorage.getItem(CATEGORIES_KEY)), ["Coffee beans"]);
+  check("and appears in the list", $$(".category-item").at(-1).querySelector(".category-name").textContent, "Coffee beans");
+  check("custom categories are marked", $$(".category-item").at(-1).querySelector(".category-kind").textContent, "custom");
+
+  type("#new-category", "coffee beans");
+  $("#category-form").requestSubmit();
+  check("a duplicate category is rejected", text("#category-name-error"), "That category already exists.");
+  check("the rejected value stays in the field", $("#new-category").value, "coffee beans");
+
+  type("#new-category", "x".repeat(31));
+  $("#category-form").requestSubmit();
+  check("a too-long category is rejected", text("#category-name-error"), "Keep the category to 30 characters.");
+  check("the too-long value stays in the field", $("#new-category").value, "x".repeat(31));
+
+  await go("#/add", "Add expense");
+  check("the add form offers the custom category", $$("#category option").map((option) => option.value).includes("Coffee beans"), true);
+});
+
 await section("Adding expenses", async () => {
   await go("#/", "Dashboard");
   for (const expense of FIXTURE) await addExpense(expense);
@@ -259,6 +287,7 @@ await section("Category chart", async () => {
     ["Shopping", "$0.00", "0%"],
     ["Entertainment", "$0.00", "0%"],
     ["Other", "$0.00", "0%"],
+    ["Coffee beans", "$0.00", "0%"],
   ]);
   check("table total equals the all-time total", [...$$(".legend tfoot td")].map((cell) => cell.textContent), ["$7.30", "100%"]);
   check("one slice per category with spending, in the same order", $$(".slice").map((slice) => slice.dataset.category), ["Health", "Food", "Transport"]);
@@ -437,10 +466,10 @@ await section("Saved data that cannot be read", async () => {
   const good = localStorage.getItem(LEDGER_KEY);
   localStorage.setItem(LEDGER_KEY, "{broken");
   await load("#/");
-  check("explains instead of showing an empty ledger", text("h1"), "Saved expenses could not be read");
+  check("explains instead of showing an empty ledger", text("h1"), "Saved data could not be read");
   check("gives the reason", text("#unreadable-reason"), "The saved data is not valid JSON.");
   check("shows the saved text", $("#saved-data").value, "{broken");
-  await go("#/add", "Saved expenses could not be read");
+  await go("#/add", "Saved data could not be read");
   check("the form is not offered", $("#expense-form"), null);
 
   $("#start-over").click();
@@ -535,7 +564,7 @@ await section("Navigation and structure", async () => {
 
 // ---- wrap up ---------------------------------------------------------------------------
 
-for (const key of [LEDGER_KEY, ...backupKeys()]) localStorage.removeItem(key);
+for (const key of [LEDGER_KEY, CATEGORIES_KEY, ...backupKeys(), ...categoryBackupKeys()]) localStorage.removeItem(key);
 if (themeBefore === null) localStorage.removeItem(THEME_KEY);
 else localStorage.setItem(THEME_KEY, themeBefore);
 if (unlockedBefore === null) sessionStorage.removeItem(UNLOCKED_KEY);

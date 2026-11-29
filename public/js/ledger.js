@@ -21,7 +21,7 @@ export function emptyLedger() {
 /**
  * Form strings -> { ok: true, fields } or { ok: false, errors } with one message per bad field.
  */
-export function validateDraft(draft) {
+export function validateDraft(draft, categoryNames = CATEGORY_NAMES) {
   const errors = {};
 
   const amount = parseAmount(draft.amount);
@@ -40,7 +40,7 @@ export function validateDraft(draft) {
   }
 
   const category = String(draft.category ?? "");
-  if (!CATEGORY_NAMES.includes(category)) errors.category = "Choose a category.";
+  if (!categoryNames.includes(category)) errors.category = "Choose a category.";
 
   if (Object.keys(errors).length > 0) return { ok: false, errors };
   return { ok: true, fields: { amountCents: amount.cents, date, description, category } };
@@ -48,7 +48,7 @@ export function validateDraft(draft) {
 
 // ---- reading and writing the stored form ----------------------------------------------
 
-function isStoredExpense(value) {
+function isStoredExpense(value, categoryNames) {
   return (
     value !== null &&
     typeof value === "object" &&
@@ -61,7 +61,7 @@ function isStoredExpense(value) {
     typeof value.description === "string" &&
     value.description.trim() !== "" &&
     value.description.length <= MAX_DESCRIPTION_LENGTH &&
-    CATEGORY_NAMES.includes(value.category)
+    categoryNames.includes(value.category)
   );
 }
 
@@ -71,7 +71,7 @@ const unreadable = (reason) => ({ ok: false, reason });
  * Stored text -> { ok: true, ledger } or { ok: false, reason }.
  * `null` means nothing has been saved yet. Anything unexpected is reported, never repaired.
  */
-export function parseLedger(text) {
+export function parseLedger(text, categoryNames = CATEGORY_NAMES) {
   if (text === null || text === undefined) return { ok: true, ledger: emptyLedger() };
 
   let data;
@@ -93,7 +93,7 @@ export function parseLedger(text) {
   const seen = new Set();
   const expenses = [];
   for (const [index, value] of data.expenses.entries()) {
-    if (!isStoredExpense(value) || seen.has(value.id) || value.id >= data.nextId) {
+    if (!isStoredExpense(value, categoryNames) || seen.has(value.id) || value.id >= data.nextId) {
       return unreadable(`Saved entry ${index + 1} is not a valid expense.`);
     }
     seen.add(value.id);
@@ -205,5 +205,5 @@ export function categoryTotals(expenses, categoryNames = CATEGORY_NAMES) {
   for (const expense of expenses) {
     totals.set(expense.category, (totals.get(expense.category) ?? 0) + expense.amountCents);
   }
-  return categoryNames.map((category) => ({ category, cents: totals.get(category) }));
+  return categoryNames.map((category) => ({ category, cents: totals.get(category) ?? 0 }));
 }

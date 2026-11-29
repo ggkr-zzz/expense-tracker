@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { addExpense, emptyLedger, removeExpense, serializeLedger, updateExpense } from "../public/js/ledger.js";
-import { createLedgerStore, storageKeys } from "../public/js/storage.js";
+import { createCategoryStore, createLedgerStore, storageKeys } from "../public/js/storage.js";
 import { fakeStorage } from "./helpers/fake-storage.js";
 
 const KEY = "expense-tracker.ledger.v1";
@@ -10,8 +10,8 @@ const TEA = { amountCents: 20, date: "2026-04-08", description: "Tea", category:
 const BUS = { amountCents: 100, date: "2026-04-05", description: "Bus", category: "Transport" };
 
 test("storage keys, with and without a profile", () => {
-  assert.deepEqual(storageKeys(), { ledger: "expense-tracker.ledger.v1", theme: "expense-tracker.theme" });
-  assert.deepEqual(storageKeys("e2e"), { ledger: "expense-tracker.e2e.ledger.v1", theme: "expense-tracker.theme" });
+  assert.deepEqual(storageKeys(), { ledger: "expense-tracker.ledger.v1", categories: "expense-tracker.categories.v1", theme: "expense-tracker.theme" });
+  assert.deepEqual(storageKeys("e2e"), { ledger: "expense-tracker.e2e.ledger.v1", categories: "expense-tracker.e2e.categories.v1", theme: "expense-tracker.theme" });
   for (const bad of ["", "Has Space", "UPPER", "../x", "a".repeat(25)]) {
     assert.equal(storageKeys(bad).ledger, KEY, `profile ${JSON.stringify(bad)} is ignored`);
   }
@@ -144,4 +144,33 @@ test("profiles keep separate ledgers in the same storage", () => {
   test.update((ledger) => addExpense(ledger, BUS));
   assert.deepEqual(real.load().ledger.expenses.map((expense) => expense.description), ["Tea"]);
   assert.deepEqual(test.load().ledger.expenses.map((expense) => expense.description), ["Bus"]);
+});
+
+test("custom categories are stored separately from the ledger", () => {
+  const storage = fakeStorage();
+  const real = createCategoryStore(storage, storageKeys().categories);
+  const test = createCategoryStore(storage, storageKeys("e2e").categories);
+
+  assert.deepEqual(real.load(), { status: "ok", categories: [], raw: null });
+  assert.equal(real.update(() => ({ categories: ["Coffee"], name: "Coffee" })).ok, true);
+  assert.equal(test.update(() => ({ categories: ["Pets"], name: "Pets" })).ok, true);
+
+  assert.deepEqual(real.load().categories, ["Coffee"]);
+  assert.deepEqual(test.load().categories, ["Pets"]);
+  assert.equal(createLedgerStore(storage, storageKeys().ledger).load().ledger.expenses.length, 0);
+});
+
+test("unreadable custom categories are left alone until starting over", () => {
+  const key = storageKeys().categories;
+  const storage = fakeStorage({ [key]: "{broken" });
+  const store = createCategoryStore(storage, key);
+
+  assert.equal(store.load().status, "unreadable");
+  assert.equal(store.update(() => ({ categories: ["Coffee"] })).ok, false);
+  assert.equal(storage.getItem(key), "{broken");
+
+  const result = store.startOver(1775606400000);
+  assert.deepEqual(result, { ok: true, backupKey: `${key}.backup-1775606400000` });
+  assert.equal(storage.getItem(`${key}.backup-1775606400000`), "{broken");
+  assert.deepEqual(store.load().categories, []);
 });
