@@ -1,6 +1,6 @@
 # expense-tracker
 
-A minimal expense tracker with a terminal look. It is a static site: no server, no account, no build step. Your expenses are stored in the browser you enter them in.
+A minimal expense tracker with a terminal look. It is a static site: no server, no account, no dependencies. Your expenses are stored in the browser you enter them in.
 
 | Dark | Light |
 |---|---|
@@ -43,11 +43,11 @@ ELECTRON_RUN_AS_NODE=1 "/Applications/Visual Studio Code.app/Contents/MacOS/Code
 ELECTRON_RUN_AS_NODE=1 "/Applications/Visual Studio Code.app/Contents/MacOS/Code" tests/e2e/run.js
 ```
 
-`node tests/e2e/run.js --screenshots screenshots` also saves a picture of every view in both themes at three widths.
+`node tests/e2e/run.js --screenshots screenshots` also saves a picture of every view in both themes at four widths.
 
 ## Deploy to Vercel
 
-`vercel.json` already holds the settings: serve the `public` folder, no install, no build. Two ways to deploy:
+`vercel.json` already holds the settings: serve the `public` folder, no install, and run the tiny build step that writes `public/js/env.js`. Two ways to deploy:
 
 - **From Git.** Push this repository, import it at <https://vercel.com/new>, and accept the defaults.
 - **From the command line.** `npx vercel` creates a preview; `npx vercel --prod` publishes to production. This needs Node and a Vercel login.
@@ -58,13 +58,13 @@ After the first deployment, run the five deployed checks at the end of `docs/del
 
 ## Where your data lives
 
-Expenses are saved in your browser's local storage for the address you opened the site at. That means:
+Expenses are saved in your browser's IndexedDB storage for the address you opened the site at. Old localStorage ledgers are copied over once. That means:
 
 - Another browser or device shows its own, separate ledger. There is no sync.
 - Clearing the site's data in your browser deletes the ledger. There is no export yet.
 - Every Vercel preview URL is a separate address with separate storage. Use the production address for real data.
 
-**The PIN is a privacy screen, not a lock.** It is written in `public/js/config.js`, which every visitor's browser downloads, so anyone who views the page source (or this repository) can read it. It keeps casual visitors out and nothing more. Do not use a PIN you use for anything else. To change it, edit `ACCESS_PIN`; set it to `""` to remove the PIN page.
+**The PIN is a privacy screen, not a lock.** It is public JavaScript, whether it comes from `public/js/config.js` or Vercel's `EXPENSE_TRACKER_PIN` via `public/js/env.js`, so anyone who views the page source can read it. It keeps casual visitors out and nothing more. Do not use a PIN you use for anything else. To change it locally, edit `ACCESS_PIN`; on Vercel, set `EXPENSE_TRACKER_PIN`. Set it to `""` to remove the PIN page.
 
 ## Change the defaults
 

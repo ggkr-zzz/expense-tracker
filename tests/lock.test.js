@@ -9,6 +9,18 @@ test("the PIN is the one the owner chose", () => {
   assert.equal(ACCESS_PIN, "2428");
 });
 
+test("a generated runtime PIN overrides the fallback", async () => {
+  const previous = globalThis.EXPENSE_TRACKER_ENV;
+  globalThis.EXPENSE_TRACKER_ENV = { ACCESS_PIN: "0000" };
+  try {
+    const config = await import(`../public/js/config.js?runtime-pin=${Date.now()}`);
+    assert.equal(config.ACCESS_PIN, "0000");
+  } finally {
+    if (previous === undefined) delete globalThis.EXPENSE_TRACKER_ENV;
+    else globalThis.EXPENSE_TRACKER_ENV = previous;
+  }
+});
+
 test("only the exact PIN matches", () => {
   assert.equal(pinMatches("2428"), true);
   assert.equal(pinMatches(" 2428 "), true, "spaces around it are ignored");

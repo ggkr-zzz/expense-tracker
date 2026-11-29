@@ -66,9 +66,12 @@ Further cases with fixed answers:
 | Known-answer walkthrough | yes (`tests/acceptance.test.js`) | acceptance pass, through the real controls |
 | Form validation messages, focus, values kept | | acceptance pass |
 | Failed write, unreadable data, newer version, second tab | yes (storage) | acceptance pass |
+| IndexedDB persistence and one-time localStorage migration | yes (storage) | acceptance pass |
+| Runtime PIN value generated from `EXPENSE_TRACKER_PIN` | yes (config) | |
 | Theme toggle and persistence, navigation, focus, labels | | acceptance pass |
 | PIN page: what matches, what a tab remembers, locking | yes (`tests/lock.test.js`) | acceptance pass, starting locked |
 | Enter the PIN, add, delete and lock using only Tab, Enter, Escape and typing | | keyboard pass |
+| Route shortcuts and Left/Right navigation skip form fields and dialogs | | acceptance pass |
 | Bare address, real clock, midnight passing, all storage blocked | | edge-case pass |
 | No script errors, failed requests or policy violations | | every pass |
 | Layout in both themes at 1100, 390 and 320 px | | `--screenshots`, then look |
@@ -96,11 +99,13 @@ Custom categories use the same neutral colour as Other. That avoids adding unval
 |---|---|---|
 | `framework` | `null` | The "Other" preset: no framework detection |
 | `installCommand` | `""` | Skips install; there are no dependencies |
-| Build command | none | `package.json` has no `build` script, so there is nothing to run |
+| Build command | `npm run build` | Writes `public/js/env.js` from `EXPENSE_TRACKER_PIN` when Vercel provides it |
 | `outputDirectory` | `public` | Only the app is published. Tests, documents and prompts are not |
 | `headers` | `nosniff`, no framing, no referrer | The page's own Content-Security-Policy is a `<meta>` tag in `index.html`, so it applies locally too |
 
-Checked against the Vercel documentation on 2026-11-25: the Other preset serves `public` when it exists; `framework: null` selects it; an empty `installCommand` skips install. The documentation does not say how a missing build script is handled for the Other preset, so confirm in the first deployment's build log that no build ran.
+Checked against the Vercel documentation on 2026-11-25: the Other preset serves `public` when it exists; `framework: null` selects it; an empty `installCommand` skips install. The build command is intentionally small and dependency-free: it writes a static env file before Vercel publishes `public`.
+
+To change the PIN on Vercel, set `EXPENSE_TRACKER_PIN` before building. The generated value is still readable by every visitor because it is served as public JavaScript.
 
 To deploy, either import the Git repository at vercel.com/new and accept the defaults, or run `npx vercel` for a preview and `npx vercel --prod` for production.
 
@@ -122,6 +127,28 @@ Each deployment URL is a separate origin with its own browser storage. Expenses 
 - The verification log below says what was run, with results, and what was not verified.
 
 ## Verification log
+
+### 2026-11-30 — IndexedDB, env PIN and shortcuts
+
+Run on macOS with Node 26.13.1, npm 11.20.0 and Chrome 158.
+
+| What was run | Result |
+|---|---|
+| `npm run build` | Wrote the default public env file successfully |
+| `npm test` | 92 of 92 tests pass |
+| `npm run test:e2e`, acceptance pass including IndexedDB storage, localStorage migration, custom categories and route shortcuts | 165 of 165 checks pass |
+| `npm run test:e2e`, keyboard pass | 13 of 13 checks pass |
+| `npm run test:e2e`, edge cases including blocked IndexedDB/localStorage/sessionStorage | 13 of 13 checks pass |
+| `node tests/e2e/run.js --screenshots screenshots` | Acceptance, keyboard and edge-case checks passed; 80 screenshot files were present, then the runner hung during/after screenshot generation and was stopped |
+| Screenshot spot-check | Dashboard desktop light; expenses phone dark; categories 320 px light; add form errors 320 px dark; locked page phone light |
+| Independent review | Found two async storage race issues; both fixed and re-reviewed with `npm test` and `npm run test:e2e` passing |
+
+Not verified:
+
+- **Deployment.** Nothing has been deployed from this machine. Run the deployed checks above on the first Vercel preview, including confirming `EXPENSE_TRACKER_PIN` appears in `public/js/env.js` only as a public privacy-screen value.
+- **Screenshot command clean exit.** The screenshot set was present and representative images were checked, but the command did not exit cleanly after writing images.
+- **Other browsers and real devices.** Only Chrome on macOS was used.
+- **Assistive technology.** Labels, roles, focus order and keyboard operation were checked by script. No screen reader was used, and forced-colours mode was not tried.
 
 ### 2026-11-29 — custom categories
 

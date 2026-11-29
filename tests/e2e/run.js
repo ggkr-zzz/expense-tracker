@@ -357,7 +357,8 @@ async function runEdgeCases(browser, base) {
     await tab.send("Page.addScriptToEvaluateOnNewDocument", {
       source: `for (const name of ["localStorage", "sessionStorage"]) {
         Object.defineProperty(window, name, { get() { throw new DOMException("Access is denied.", "SecurityError"); } });
-      }`,
+      }
+      Object.defineProperty(window, "indexedDB", { get() { throw new DOMException("Access is denied.", "SecurityError"); } });`,
     });
     await tab.open(`${base}/public/index.html#/add`);
     await tab.until(ready, "the app without storage");

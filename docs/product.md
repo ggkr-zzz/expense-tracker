@@ -9,13 +9,13 @@ A person opens the site, records an expense in one short form, sees how much the
 | Topic | Decision |
 |---|---|
 | Form factor | A web app that looks like a terminal: monospace type, one flat background, bordered panels, bracketed controls, a status line. It uses ordinary labelled controls and works by keyboard, mouse and touch from 320 px wide. It is not a command-line program. |
-| Storage | `localStorage` in the visitor's browser. One browser profile on one origin holds one ledger. No account, no server, no sync. |
+| Storage | IndexedDB in the visitor's browser. One browser profile on one origin holds one ledger. No account, no server, no sync. Old `localStorage` ledgers and custom categories are copied into IndexedDB once. |
 | Currency | One currency, AUD, shown as `$1,234.50` (`en-AU`). |
 | Week | Monday to Sunday. |
 | Categories | Food, Transport, Bills, Shopping, Entertainment, Health, Other are built in. The visitor can add custom categories. Built-ins cannot be removed. |
 | Theme | Light and dark. The first visit follows the operating system; the toggle stores an explicit choice. |
-| PIN | The site asks for a four-digit PIN before it shows anything. The PIN is a constant in the code. It is a privacy screen, not security: see "PIN page". |
-| Runtime | Static files only. No framework, no build step, no dependencies, no third-party requests. |
+| PIN | The site asks for a four-digit PIN before it shows anything. The PIN is shipped in public JavaScript, either from the fallback constant or from a generated Vercel env file. It is a privacy screen, not security: see "PIN page". |
+| Runtime | Static files only. No framework, no dependencies, no third-party requests. A tiny Vercel build step may write `public/js/env.js` from `EXPENSE_TRACKER_PIN`; the output is still static. |
 
 Currency, locale, week start, built-in categories and limits are constants in `public/js/config.js`.
 
@@ -31,7 +31,7 @@ An expense is `{ id, amountCents, date, description, category }`.
 | `description` | 1 to 100 characters after trimming and collapsing whitespace. |
 | `category` | One of the built-in category names or a saved custom category. |
 
-The ledger is `{ version: 1, nextId, expenses }`, stored as JSON under `expense-tracker.ledger.v1`. Custom categories are stored separately as a JSON array of names under `expense-tracker.categories.v1`; with `?profile=<name>`, the same profile prefix is used for both the ledger and categories. The theme choice is stored separately under `expense-tracker.theme`.
+The ledger is `{ version: 1, nextId, expenses }`, stored as a string record in IndexedDB under `expense-tracker.ledger.v1`. Custom categories are stored separately as a JSON array of names under `expense-tracker.categories.v1`; with `?profile=<name>`, the same profile prefix is used for both the ledger and categories. If IndexedDB has no record yet and the old `localStorage` key exists, the old text is copied into IndexedDB and then read from there. The theme choice is stored separately in `localStorage` under `expense-tracker.theme`.
 
 ## Rules
 
@@ -49,6 +49,8 @@ The ledger is `{ version: 1, nextId, expenses }`, stored as JSON under `expense-
 
 **Persistence.** Every change is read-modify-write: the ledger is re-read from storage, changed, and written back in one step, so a second tab can never overwrite the first tab's change. Other open tabs update when storage changes, except that an open form is left alone so nothing being typed is lost. A change is reported as saved only after the write succeeds, and submitting a form twice saves once.
 
+**Keyboard shortcuts.** When focus is not in a field, select, textarea, button, link or dialog, `D`, `E`, `C` and `A` open Dashboard, Expenses, Categories and Add. Left and Right Arrow move to the previous and next top-level navigation item. Shortcuts do not run while typing or while the delete/start-over dialog is open.
+
 **Failures.** Nothing is ever repaired by guessing.
 
 | Situation | Behaviour |
@@ -63,12 +65,12 @@ The ledger is `{ version: 1, nextId, expenses }`, stored as JSON under `expense-
 
 Every new tab opens on a page that asks for the PIN, whatever address was requested. Until the PIN is entered, the navigation is hidden, the page title says only "Locked", and nothing from the ledger is on the page.
 
-- The PIN is `ACCESS_PIN` in `public/js/config.js`. Setting it to an empty string turns the PIN page off.
+- The PIN is `ACCESS_PIN` in `public/js/config.js`, unless `public/js/env.js` sets a runtime `ACCESS_PIN` generated from Vercel's `EXPENSE_TRACKER_PIN`. Setting it to an empty string turns the PIN page off.
 - The right PIN opens the view the address asked for. Spaces around it are ignored. A wrong or empty PIN shows a message, clears the field and keeps focus there. There is no limit on attempts.
 - The tab stays unlocked across reloads and is forgotten when the tab closes (session storage). Each tab asks separately. If the browser blocks session storage, the PIN works but is asked for again after every reload.
 - A Lock control in the header returns to the PIN page at once and clears the list filters.
 
-**What it does not do.** The site is static, so the PIN ships to every visitor inside the page's JavaScript, and the expenses sit unencrypted in the browser's storage. Anyone who views the page source can read the PIN, and anyone with the device can read the storage directly. The PIN keeps a casual visitor or someone glancing at an open laptop out; it does not protect against anyone who looks. It must not be a PIN used anywhere else. Real protection would need a server or a hosting-level password.
+**What it does not do.** The site is static, so the PIN ships to every visitor inside the page's JavaScript, including when it was generated from a Vercel environment variable, and the expenses sit unencrypted in the browser's storage. Anyone who views the page source can read the PIN, and anyone with the device can read the storage directly. The PIN keeps a casual visitor or someone glancing at an open laptop out; it does not protect against anyone who looks. It must not be a PIN used anywhere else. Real protection would need a server or a hosting-level password.
 
 ## Views
 
@@ -124,7 +126,7 @@ Custom categories use the same neutral swatch as Other. These values were checke
 
 ## Out of scope for v1
 
-Accounts and sync, multiple currencies, budgets, recurring expenses, category rename/delete, import and export, keyboard shortcuts, offline install.
+Accounts and sync, multiple currencies, budgets, recurring expenses, category rename/delete, import and export, offline install.
 
 ## Requirement traceability
 
@@ -140,5 +142,5 @@ Accounts and sync, multiple currencies, budgets, recurring expenses, category re
 | Assign category; add category; total by category; pie chart | Data; Rules → Categories; Category chart |
 | Views: dashboard, expense list, category list, expense form | Views |
 | Terminal look, optional dark mode | Decisions → Form factor, Theme; Look and accessibility |
-| A PIN page before entering the site, PIN hardcoded | Decisions → PIN; PIN page |
+| A PIN page before entering the site, PIN shipped in public JavaScript | Decisions → PIN; PIN page |
 | Deploy on Vercel | `docs/delivery.md` → Deployment |

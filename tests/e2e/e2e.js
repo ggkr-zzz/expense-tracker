@@ -5,12 +5,16 @@
 
 import { ACCESS_PIN } from "../../public/js/config.js";
 import { UNLOCKED_KEY } from "../../public/js/lock.js";
+import { IDB_DATABASE, IDB_STORE } from "../../public/js/storage.js";
 
 const TODAY = "2026-04-08"; // a Wednesday
 const LEDGER_KEY = "expense-tracker.e2e.ledger.v1";
 const CATEGORIES_KEY = "expense-tracker.e2e.categories.v1";
 const THEME_KEY = "expense-tracker.theme";
 const APP = `../../public/index.html?profile=e2e&today=${TODAY}`;
+const MIGRATION_APP = `../../public/index.html?profile=migrate&today=${TODAY}`;
+const MIGRATION_LEDGER_KEY = "expense-tracker.migrate.ledger.v1";
+const MIGRATION_CATEGORIES_KEY = "expense-tracker.migrate.categories.v1";
 
 // Entered out of date order on purpose: the app has to sort them.
 const FIXTURE = [
@@ -78,13 +82,45 @@ async function section(title, steps) {
   }
 }
 
+function requestAsPromise(request) {
+  return new Promise((resolve, reject) => {
+    request.addEventListener("success", () => resolve(request.result));
+    request.addEventListener("error", () => reject(request.error));
+  });
+}
+
+async function openData() {
+  const request = indexedDB.open(IDB_DATABASE, 1);
+  request.addEventListener("upgradeneeded", () => {
+    const db = request.result;
+    if (!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE);
+  });
+  return requestAsPromise(request);
+}
+
+async function withData(mode, action) {
+  const db = await openData();
+  try {
+    const transaction = db.transaction(IDB_STORE, mode);
+    const store = transaction.objectStore(IDB_STORE);
+    return await requestAsPromise(action(store));
+  } finally {
+    db.close();
+  }
+}
+
+const getStoredText = async (key) => (await withData("readonly", (store) => store.get(key))) ?? null;
+const setStoredText = (key, value) => withData("readwrite", (store) => store.put(String(value), key));
+const removeStoredText = (key) => withData("readwrite", (store) => store.delete(key));
+const storedKeys = async () => (await withData("readonly", (store) => store.getAllKeys())).map(String);
+
 /** A full page load, as when a person reloads or reopens the site. */
-async function load(hash = "#/") {
+async function load(hash = "#/", app = APP) {
   const blank = new Promise((resolve) => frame.addEventListener("load", resolve, { once: true }));
   frame.src = "about:blank";
   await blank;
   const loaded = new Promise((resolve) => frame.addEventListener("load", resolve, { once: true }));
-  frame.src = APP + hash;
+  frame.src = app + hash;
   await loaded;
   await until(() => doc().documentElement.dataset.ready === "true", "the app to draw");
 }
@@ -122,9 +158,9 @@ const rows = (list = "#results") =>
 const rowFor = (description) => $$("#results .row").find((row) => row.querySelector(".row-description").textContent === description);
 const legend = () => $$(".legend tbody tr").map((row) => [row.dataset.category, ...[...row.querySelectorAll("td")].map((cell) => cell.textContent)]);
 const formValues = () => ["#amount", "#date", "#description", "#category"].map((selector) => $(selector).value);
-const stored = () => JSON.parse(localStorage.getItem(LEDGER_KEY));
-const backupKeys = () => Object.keys(localStorage).filter((key) => key.startsWith(`${LEDGER_KEY}.backup-`));
-const categoryBackupKeys = () => Object.keys(localStorage).filter((key) => key.startsWith(`${CATEGORIES_KEY}.backup-`));
+const stored = async () => JSON.parse(await getStoredText(LEDGER_KEY));
+const backupKeys = async () => (await storedKeys()).filter((key) => key.startsWith(`${LEDGER_KEY}.backup-`));
+const categoryBackupKeys = async () => (await storedKeys()).filter((key) => key.startsWith(`${CATEGORIES_KEY}.backup-`));
 
 async function openDeleteDialog(description) {
   rowFor(description).querySelector("button").click();
@@ -144,7 +180,10 @@ const FIXTURE_TOTALS = { today: "$0.20", week: "$2.30", month: "$3.30", all: "$7
 
 const themeBefore = localStorage.getItem(THEME_KEY);
 const unlockedBefore = sessionStorage.getItem(UNLOCKED_KEY); // this page and the app share one tab's session
-for (const key of [LEDGER_KEY, CATEGORIES_KEY, ...backupKeys(), ...categoryBackupKeys()]) localStorage.removeItem(key);
+for (const key of [LEDGER_KEY, CATEGORIES_KEY, ...(await backupKeys()), ...(await categoryBackupKeys())]) {
+  await removeStoredText(key);
+  localStorage.removeItem(key);
+}
 sessionStorage.removeItem(UNLOCKED_KEY);
 
 await section("PIN page", async () => {
@@ -203,6 +242,35 @@ await section("A new ledger", async () => {
   check("the list is empty too", text("#no-expenses"), "No expenses yet.");
 });
 
+await section("Migration from localStorage", async () => {
+  const oldLedger = {
+    version: 1,
+    nextId: 2,
+    expenses: [{ id: 1, amountCents: 125, date: TODAY, description: "Migrated tea", category: "Food" }],
+  };
+  await removeStoredText(MIGRATION_LEDGER_KEY);
+  await removeStoredText(MIGRATION_CATEGORIES_KEY);
+  localStorage.setItem(MIGRATION_LEDGER_KEY, JSON.stringify(oldLedger));
+  localStorage.setItem(MIGRATION_CATEGORIES_KEY, JSON.stringify(["Coffee beans"]));
+
+  await load("#/", MIGRATION_APP);
+  check("an old localStorage ledger is shown after migration", totals().all, "$1.25");
+  check("the old ledger text is copied into IndexedDB", JSON.parse(await getStoredText(MIGRATION_LEDGER_KEY)), oldLedger);
+
+  await go("#/categories", "Categories");
+  check("old custom categories migrate too", $$(".category-item").at(-1).querySelector(".category-name").textContent, "Coffee beans");
+
+  localStorage.setItem(MIGRATION_LEDGER_KEY, JSON.stringify({ ...oldLedger, expenses: [] }));
+  await load("#/", MIGRATION_APP);
+  check("after migration, later localStorage edits do not replace IndexedDB", totals().all, "$1.25");
+
+  localStorage.removeItem(MIGRATION_LEDGER_KEY);
+  localStorage.removeItem(MIGRATION_CATEGORIES_KEY);
+  await removeStoredText(MIGRATION_LEDGER_KEY);
+  await removeStoredText(MIGRATION_CATEGORIES_KEY);
+  await load();
+});
+
 await section("The form rejects bad input and keeps what was typed", async () => {
   await go("#/add", "Add expense");
   check("the date defaults to today", $("#date").value, TODAY);
@@ -238,7 +306,7 @@ await section("The form rejects bad input and keeps what was typed", async () =>
   submit();
   check("a missing date is rejected", text("#date-error"), "Choose a date.");
   check("still on the form", text("h1"), "Add expense");
-  check("nothing was saved", localStorage.getItem(LEDGER_KEY), null);
+  check("nothing was saved", await getStoredText(LEDGER_KEY), null);
 });
 
 await section("Custom categories", async () => {
@@ -248,18 +316,21 @@ await section("Custom categories", async () => {
 
   type("#new-category", "  Coffee   beans  ");
   $("#category-form").requestSubmit();
+  await until(() => text("#status") === "Added category Coffee beans.", "the category to be saved");
   check("adding a category confirms it", text("#status"), "Added category Coffee beans.");
-  check("the custom category is saved separately", JSON.parse(localStorage.getItem(CATEGORIES_KEY)), ["Coffee beans"]);
+  check("the custom category is saved separately", JSON.parse(await getStoredText(CATEGORIES_KEY)), ["Coffee beans"]);
   check("and appears in the list", $$(".category-item").at(-1).querySelector(".category-name").textContent, "Coffee beans");
   check("custom categories are marked", $$(".category-item").at(-1).querySelector(".category-kind").textContent, "custom");
 
   type("#new-category", "coffee beans");
   $("#category-form").requestSubmit();
+  await until(() => text("#category-name-error") === "That category already exists.", "the duplicate category error");
   check("a duplicate category is rejected", text("#category-name-error"), "That category already exists.");
   check("the rejected value stays in the field", $("#new-category").value, "coffee beans");
 
   type("#new-category", "x".repeat(31));
   $("#category-form").requestSubmit();
+  await until(() => text("#category-name-error") === "Keep the category to 30 characters.", "the long category error");
   check("a too-long category is rejected", text("#category-name-error"), "Keep the category to 30 characters.");
   check("the too-long value stays in the field", $("#new-category").value, "x".repeat(31));
 
@@ -275,7 +346,7 @@ await section("Adding expenses", async () => {
   check("totals for Wednesday 8 April 2026", totals(), FIXTURE_TOTALS);
   check("the all-time total counts the expenses", details().all, "5 expenses");
   check("recent expenses, newest first", rows("#recent"), ALL_FIVE);
-  check("amounts are stored as whole cents", stored().expenses.map((expense) => expense.amountCents), [200, 400, 20, 100, 10]);
+  check("amounts are stored as whole cents", (await stored()).expenses.map((expense) => expense.amountCents), [200, 400, 20, 100, 10]);
 });
 
 await section("Category chart", async () => {
@@ -378,7 +449,7 @@ await section("Editing", async () => {
   await until(() => text("h1") === "Expenses", "the list after saving");
   check("the status line confirms the edit", text("#status"), "Updated Tea, $0.30.");
   check("the row shows the new values in the same position", rows()[0], "2026-04-08 | Tea | Other | $0.30");
-  check("the id and so the creation order is unchanged", stored().expenses.find((expense) => expense.description === "Tea").id, 3);
+  check("the id and so the creation order is unchanged", (await stored()).expenses.find((expense) => expense.description === "Tea").id, 3);
 
   await load("#/");
   check("totals after the edit and a reload", totals(), { today: "$0.30", week: "$2.40", month: "$3.40", all: "$7.40" });
@@ -438,10 +509,10 @@ await section("Same-day order and text that looks like markup", async () => {
 
 await section("A write that fails", async () => {
   await load("#/add");
-  const before = localStorage.getItem(LEDGER_KEY);
-  const storagePrototype = win().Storage.prototype;
-  const realSetItem = storagePrototype.setItem;
-  storagePrototype.setItem = () => {
+  const before = await getStoredText(LEDGER_KEY);
+  const idbPrototype = win().IDBObjectStore.prototype;
+  const realPut = idbPrototype.put;
+  idbPrototype.put = () => {
     throw new (win().DOMException)("The quota has been exceeded.", "QuotaExceededError");
   };
   try {
@@ -449,22 +520,23 @@ await section("A write that fails", async () => {
     type("#description", "Will not fit");
     type("#category", "Bills");
     submit();
+    await until(() => text("#form-error") === "Not saved. Browser storage for this site is full.", "the failed write message");
     check("says the expense was not saved, and why", text("#form-error"), "Not saved. Browser storage for this site is full.");
     check("the form stays open with everything typed", [text("h1"), ...formValues()], ["Add expense", "9.99", TODAY, "Will not fit", "Bills"]);
   } finally {
-    storagePrototype.setItem = realSetItem;
+    idbPrototype.put = realPut;
   }
-  check("the saved data is untouched", localStorage.getItem(LEDGER_KEY), before);
+  check("the saved data is untouched", await getStoredText(LEDGER_KEY), before);
   submit();
   submit(); // a second Enter before the view has changed
   await until(() => text("h1") === "Dashboard", "the retry to save");
   check("the same form saves once storage works again", text("#status"), "Added Will not fit, $9.99.");
-  check("and submitting twice saves one expense, not two", stored().expenses.filter((expense) => expense.description === "Will not fit").length, 1);
+  check("and submitting twice saves one expense, not two", (await stored()).expenses.filter((expense) => expense.description === "Will not fit").length, 1);
 });
 
 await section("Saved data that cannot be read", async () => {
-  const good = localStorage.getItem(LEDGER_KEY);
-  localStorage.setItem(LEDGER_KEY, "{broken");
+  const good = await getStoredText(LEDGER_KEY);
+  await setStoredText(LEDGER_KEY, "{broken");
   await load("#/");
   check("explains instead of showing an empty ledger", text("h1"), "Saved data could not be read");
   check("gives the reason", text("#unreadable-reason"), "The saved data is not valid JSON.");
@@ -476,37 +548,38 @@ await section("Saved data that cannot be read", async () => {
   await until(() => $("#confirm").open, "the confirmation dialog");
   $("#confirm-cancel").click();
   await until(() => !$("#confirm").open, "the dialog to close");
-  check("the saved text is left exactly as it was", localStorage.getItem(LEDGER_KEY), "{broken");
+  check("the saved text is left exactly as it was", await getStoredText(LEDGER_KEY), "{broken");
 
   $("#start-over").click();
   await until(() => $("#confirm").open, "the confirmation dialog");
   $("#confirm-ok").click();
   await until(() => text("h1") === "Add expense", "the app to come back");
-  check("starting over keeps a backup of the old text", backupKeys().map((key) => localStorage.getItem(key)), ["{broken"]);
-  check("and begins an empty ledger", stored(), { version: 1, nextId: 1, expenses: [] });
+  check("starting over keeps a backup of the old text", await Promise.all((await backupKeys()).map((key) => getStoredText(key))), ["{broken"]);
+  check("and begins an empty ledger", await stored(), { version: 1, nextId: 1, expenses: [] });
 
-  for (const key of backupKeys()) localStorage.removeItem(key);
-  localStorage.setItem(LEDGER_KEY, good);
+  for (const key of await backupKeys()) await removeStoredText(key);
+  await setStoredText(LEDGER_KEY, good);
 
-  localStorage.setItem(LEDGER_KEY, JSON.stringify({ version: 2, nextId: 1, expenses: [] }));
+  await setStoredText(LEDGER_KEY, JSON.stringify({ version: 2, nextId: 1, expenses: [] }));
   await load("#/");
   check("data from a newer version is refused, not overwritten", text("#unreadable-reason"), "The saved data is version 2; this app reads version 1.");
-  localStorage.setItem(LEDGER_KEY, good);
+  await setStoredText(LEDGER_KEY, good);
 });
 
 await section("A change made in another tab", async () => {
   await load("#/");
   check("today before the other tab's change", totals().today, "$9.99");
   // This page shares storage with the app, so writing here is what a second tab would do.
-  const ledger = stored();
+  const ledger = await stored();
   ledger.expenses.push({ id: ledger.nextId, amountCents: 5000, date: TODAY, description: "From another tab", category: "Bills" });
   ledger.nextId += 1;
-  localStorage.setItem(LEDGER_KEY, JSON.stringify(ledger));
+  await setStoredText(LEDGER_KEY, JSON.stringify(ledger));
+  localStorage.setItem("expense-tracker.e2e.changed.v1", String(Date.now()));
   await until(() => totals().today !== "$9.99", "the dashboard to notice the other tab");
   check("the open dashboard updates by itself", totals().today, "$59.99");
 
   await addExpense({ amount: "1", date: TODAY, description: "After the other tab", category: "Other" });
-  check("the next save builds on the other tab's change", stored().expenses.slice(-2).map((expense) => expense.description), ["From another tab", "After the other tab"]);
+  check("the next save builds on the other tab's change", (await stored()).expenses.slice(-2).map((expense) => expense.description), ["From another tab", "After the other tab"]);
 });
 
 await section("Theme", async () => {
@@ -542,10 +615,23 @@ await section("Navigation and structure", async () => {
   check("changing view moves focus to its heading", doc().activeElement.tagName, "H1");
   check("the navigation follows", $$("nav [aria-current=page]").map((link) => link.textContent), ["expenses"]);
 
+  doc().dispatchEvent(new KeyboardEvent("keydown", { key: "c", bubbles: true }));
+  await until(() => text("h1") === "Categories", "the category shortcut");
+  check("letter shortcuts navigate between top-level views", [text("h1"), win().location.hash], ["Categories", "#/categories"]);
+  doc().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+  await until(() => text("h1") === "Add expense", "arrow-key navigation");
+  check("Right Arrow moves to the next navigation item", [text("h1"), win().location.hash], ["Add expense", "#/add"]);
+  doc().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+  await until(() => text("h1") === "Categories", "arrow-key navigation back");
+  check("Left Arrow moves to the previous navigation item", [text("h1"), win().location.hash], ["Categories", "#/categories"]);
+
   await go("#/add", "Add expense");
   check("the form puts focus in its first field", doc().activeElement.id, "amount");
   check("cancel returns to the view the form was opened from", $("#cancel").getAttribute("href"), "#/expenses");
   check("every form control has a label", $$("#expense-form input, #expense-form select").map((control) => control.labels[0]?.textContent), ["Amount (AUD)", "Date", "Description", "Category"]);
+  $("#description").focus();
+  $("#description").dispatchEvent(new KeyboardEvent("keydown", { key: "e", bubbles: true }));
+  check("shortcuts do not fire while typing in a field", [text("h1"), win().location.hash], ["Add expense", "#/add"]);
 
   await load("#/add");
   check("opened from a direct link, cancel goes to the dashboard", $("#cancel").getAttribute("href"), "#/");
@@ -564,7 +650,10 @@ await section("Navigation and structure", async () => {
 
 // ---- wrap up ---------------------------------------------------------------------------
 
-for (const key of [LEDGER_KEY, CATEGORIES_KEY, ...backupKeys(), ...categoryBackupKeys()]) localStorage.removeItem(key);
+for (const key of [LEDGER_KEY, CATEGORIES_KEY, ...(await backupKeys()), ...(await categoryBackupKeys())]) {
+  await removeStoredText(key);
+  localStorage.removeItem(key);
+}
 if (themeBefore === null) localStorage.removeItem(THEME_KEY);
 else localStorage.setItem(THEME_KEY, themeBefore);
 if (unlockedBefore === null) sessionStorage.removeItem(UNLOCKED_KEY);

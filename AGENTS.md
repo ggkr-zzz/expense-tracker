@@ -1,6 +1,6 @@
 # Expense Tracker — agent guide
 
-A static, single-page expense tracker with a terminal look. No backend, no build step, no dependencies. Expenses live in the visitor's browser.
+A static, single-page expense tracker with a terminal look. No backend, no dependencies. Expenses live in the visitor's browser. A tiny optional build step writes a public env file for Vercel.
 
 `docs/product.md` says what the app does and why. `docs/delivery.md` holds the acceptance checks and the record of what has been verified. Read both before changing behaviour, and update them in the same change when a decision moves.
 
@@ -8,6 +8,7 @@ A static, single-page expense tracker with a terminal look. No backend, no build
 
 | Task | Command |
 |---|---|
+| Generate public env file | `npm run build` (writes `public/js/env.js` from `EXPENSE_TRACKER_PIN`, if set) |
 | Unit tests | `npm test` (`node --test`, Node 20+) |
 | Browser acceptance run, headless | `npm run test:e2e` (`node tests/e2e/run.js`, Node 22+ and Chrome) |
 | Serve locally | `npm start` (`python3 -m http.server 4173`), then open `http://localhost:4173/public/` |
@@ -22,9 +23,10 @@ If Node is not installed but VS Code is, its bundled runtime works as `node`:
 | Path | Contents |
 |---|---|
 | `public/` | Everything that is deployed, and nothing else. |
-| `public/js/config.js` | Currency, locale, week start, categories, limits. |
+| `public/js/config.js` | Currency, locale, week start, categories, limits and PIN fallback. |
 | `public/js/money.js`, `dates.js`, `ledger.js`, `chart.js`, `routes.js` | Pure logic. No DOM, no storage, no clock. |
-| `public/js/storage.js` | The only code that reads or writes the saved ledger (`localStorage`). |
+| `public/js/env.js` | Public runtime env written by `scripts/write-env.js`; it contains no secret. |
+| `public/js/storage.js` | The only code that reads or writes the saved ledger and categories (IndexedDB, with one-time localStorage migration). |
 | `public/js/lock.js` | The PIN page's logic. It keeps one flag in `sessionStorage` and nothing else. |
 | `public/js/app.js` | The only code that touches the page. |
 | `tests/*.test.js` | Unit tests for the pure modules and storage. |
@@ -40,7 +42,7 @@ If Node is not installed but VS Code is, its bundled runtime works as `node`:
 - **Logic stays out of `app.js`.** A new calculation goes in a pure module with a test.
 - **Colour never carries meaning alone.** Chart colours were validated as a set; changing one means re-validating (see `docs/delivery.md`).
 - **`public/` stays self-contained.** Relative URLs only, no third-party requests.
-- **The PIN is a privacy screen, not security.** It ships in `config.js` to every visitor. Never describe it as protection, never put a real secret behind it, and render nothing from the ledger while the site is locked.
+- **The PIN is a privacy screen, not security.** It ships in public JavaScript to every visitor, even when generated from `EXPENSE_TRACKER_PIN`. Never describe it as protection, never put a real secret behind it, and render nothing from the ledger while the site is locked.
 
 ## Working here
 

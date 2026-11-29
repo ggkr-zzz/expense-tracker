@@ -25,7 +25,7 @@ import {
 import { createLock } from "./lock.js";
 import { centsToInput, formatCents } from "./money.js";
 import { parseRoute } from "./routes.js";
-import { browserStorage, createCategoryStore, createLedgerStore, storageKeys } from "./storage.js";
+import { browserDatabase, browserStorage, createCategoryStore, createLedgerStore, storageKeys } from "./storage.js";
 
 // ---- setup -----------------------------------------------------------------------------
 
@@ -43,10 +43,28 @@ const dialog = byId("confirm");
 const params = new URLSearchParams(location.search);
 const todayOverride = isValidDate(params.get("today")) ? params.get("today") : null;
 const keys = storageKeys(params.get("profile"));
-const storage = browserStorage();
+const localStore = browserStorage();
+const dataStorage = browserDatabase();
 const lock = createLock(browserStorage("sessionStorage")); // the PIN page; see config.js
-const categoryStore = createCategoryStore(storage, keys.categories);
-const store = createLedgerStore(storage, keys.ledger, { categoryNames: () => categoryNames(state.customCategoryNames) });
+
+const changeChannel =
+  typeof BroadcastChannel === "function" ? new BroadcastChannel(`expense-tracker:${keys.changed}`) : null;
+
+function notifyDataChange() {
+  try {
+    changeChannel?.postMessage("changed");
+  } catch {
+    // Another polling refresh will still catch the change.
+  }
+  try {
+    localStore?.setItem(keys.changed, `${Date.now()}:${Math.random()}`);
+  } catch {
+    // Cross-tab notification is best effort; the write already succeeded in IndexedDB.
+  }
+}
+
+const categoryStore = createCategoryStore(dataStorage, keys.categories, { sourceStorage: localStore, afterWrite: notifyDataChange });
+const store = createLedgerStore(dataStorage, keys.ledger, { categoryNames: () => categoryNames(state.customCategoryNames), sourceStorage: localStore, afterWrite: notifyDataChange });
 
 const currentDate = () => todayOverride ?? localISODate(new Date());
 
@@ -67,10 +85,10 @@ const state = {
 };
 
 /** Re-reads storage and the date. True when what is on screen is now out of date. */
-function sync() {
-  const loadedCategories = categoryStore.load();
+async function sync() {
+  const loadedCategories = await categoryStore.load();
   const names = loadedCategories.status === "ok" ? categoryNames(loadedCategories.categories) : categoryNames();
-  const loaded = loadedCategories.status === "ok" ? store.load(names) : loadedCategories;
+  const loaded = loadedCategories.status === "ok" ? await store.load(names) : loadedCategories;
   const today = currentDate();
   const raw = loaded.raw ?? null;
   const categoryRaw = loadedCategories.raw ?? null;
@@ -424,9 +442,9 @@ function categoriesView() {
   const error = h("p", { class: "error", id: "category-name-error" });
   const formError = h("p", { class: "error", id: "category-save-error", role: "alert" });
 
-  function save(event) {
+  async function save(event) {
     event.preventDefault();
-    const result = categoryStore.update((categories) => addCategory(categories, name.value));
+    const result = await categoryStore.update((categories) => addCategory(categories, name.value));
     error.textContent = "";
     formError.textContent = "";
     name.removeAttribute("aria-invalid");
@@ -440,7 +458,7 @@ function categoriesView() {
       }
       return;
     }
-    sync();
+    await sync();
     announce(`Added category ${result.name}.`);
     render();
     byId("new-category")?.focus();
@@ -516,7 +534,7 @@ function formView(id) {
 
   let saved = false;
 
-  function save(event) {
+  async function save(event) {
     event.preventDefault();
     if (saved) return; // a second Enter or click before the view changes must not save twice
     const draft = Object.fromEntries(Object.entries(controls).map(([name, control]) => [name, control.value]));
@@ -534,12 +552,13 @@ function formView(id) {
       return;
     }
 
-    const outcome = store.update((ledger) => (editing ? updateExpense(ledger, id, result.fields) : addExpense(ledger, result.fields)));
+    saved = true;
+    const outcome = await store.update((ledger) => (editing ? updateExpense(ledger, id, result.fields) : addExpense(ledger, result.fields)));
     if (!outcome.ok) {
+      saved = false;
       formError.textContent = `Not saved. ${outcome.reason}`; // the form and its values stay as they are
       return;
     }
-    saved = true;
     announce(`${editing ? "Updated" : "Added"} ${outcome.expense.description}, ${formatCents(outcome.expense.amountCents)}.`);
     navigate(state.returnTo);
   }
@@ -585,11 +604,11 @@ function lockedView() {
   const pin = h("input", { id: "pin", name: "pin", type: "password", inputmode: "numeric", autocomplete: "off", required: true, "aria-describedby": "pin-error" });
   const error = h("p", { class: "error", id: "pin-error", role: "alert" });
 
-  function unlock(event) {
+  async function unlock(event) {
     event.preventDefault();
     if (lock.unlock(pin.value)) {
       announce("Unlocked.");
-      sync();
+      await sync();
       render({ focus: true }); // the view the address asked for
       return;
     }
@@ -627,8 +646,8 @@ function unreadableView() {
       action: `start a new ${thing}`,
     });
     if (!confirmed) return;
-    const result = (state.unreadableKind === "categories" ? categoryStore : store).startOver();
-    sync();
+    const result = await (state.unreadableKind === "categories" ? categoryStore : store).startOver();
+    await sync();
     render({ focus: true });
     if (!result.ok) announce(`Could not start over. ${result.reason}`);
     else if (result.backupKey) announce(`Started a new ${thing}. The old data is kept under ${result.backupKey}.`);
@@ -662,8 +681,8 @@ async function deleteExpense(id) {
     announce("Nothing was deleted.");
     return;
   }
-  const result = store.update((ledger) => removeExpense(ledger, id));
-  sync();
+  const result = await store.update((ledger) => removeExpense(ledger, id));
+  await sync();
   render({ focus: true }); // the button that had focus is gone
   announce(result.ok ? `Deleted ${expense.description}, ${amount}.` : `Not deleted. ${result.reason}`);
 }
@@ -711,9 +730,9 @@ function render({ focus = false } = {}) {
 }
 
 /** Catches changes made elsewhere: another tab, a new day, a page restored from history. */
-function refresh() {
+async function refresh() {
   const statusBefore = state.status;
-  if (!sync()) return;
+  if (!(await sync())) return;
   if (lock.isLocked()) return; // the PIN page shows nothing that could be out of date
   // Redrawing an open form would throw away what is being typed. Saving re-reads storage anyway.
   if (state.route.name === "form" && state.status === statusBefore) return;
@@ -722,9 +741,9 @@ function refresh() {
 
 let navigating = false;
 
-function navigate(hash) {
+async function navigate(hash) {
   if (location.hash === hash) {
-    sync();
+    await sync();
     render({ focus: true });
     return;
   }
@@ -738,7 +757,7 @@ const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
 
 function savedTheme() {
   try {
-    const theme = storage?.getItem(keys.theme);
+    const theme = localStore?.getItem(keys.theme);
     return theme === "light" || theme === "dark" ? theme : null;
   } catch {
     return null;
@@ -754,7 +773,7 @@ themeToggle.addEventListener("click", () => {
   const theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
   showTheme(theme);
   try {
-    storage.setItem(keys.theme, theme);
+    localStore.setItem(keys.theme, theme);
     announce(`Switched to the ${theme} theme.`);
   } catch {
     announce(`Switched to the ${theme} theme for this visit. The browser would not save the choice.`);
@@ -768,17 +787,19 @@ systemDark.addEventListener("change", () => {
 
 // ---- wiring ----------------------------------------------------------------------------
 
-window.addEventListener("hashchange", () => {
+window.addEventListener("hashchange", async () => {
   if (!navigating) announce("");
   navigating = false;
-  sync();
+  await sync();
   render({ focus: true });
 });
 
 window.addEventListener("storage", (event) => {
   if (event.key === keys.theme || event.key === null) showTheme(savedTheme() ?? (systemDark.matches ? "dark" : "light"));
-  if (event.key === keys.ledger || event.key === keys.categories || event.key === null) refresh();
+  if (event.key === keys.changed || event.key === null) refresh();
 });
+
+changeChannel?.addEventListener("message", refresh);
 
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) refresh();
@@ -799,6 +820,40 @@ lockButton.addEventListener("click", () => {
   render({ focus: true });
 });
 
+function ignoreShortcut(event) {
+  if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return true;
+  if (lock.isLocked() || dialog.open) return true;
+  const target = event.target instanceof Element ? event.target : null;
+  return Boolean(target?.closest("input, textarea, select, button, a, dialog, [contenteditable='true']"));
+}
+
+function navigateByArrow(direction) {
+  const links = [...navigation.querySelectorAll("a[data-nav]")];
+  const current = links.findIndex((link) => link.getAttribute("aria-current") === "page");
+  if (current === -1) return;
+  const next = (current + direction + links.length) % links.length;
+  navigate(links[next].getAttribute("href"));
+}
+
+const routeShortcuts = new Map([...navigation.querySelectorAll("a[data-shortcut]")].map((link) => [link.dataset.shortcut.toLowerCase(), link.getAttribute("href")]));
+
+document.addEventListener("keydown", (event) => {
+  if (ignoreShortcut(event)) return;
+  const key = event.key.toLowerCase();
+  if (routeShortcuts.has(key)) {
+    event.preventDefault();
+    navigate(routeShortcuts.get(key));
+    return;
+  }
+  if (event.key === "ArrowLeft") {
+    event.preventDefault();
+    navigateByArrow(-1);
+  } else if (event.key === "ArrowRight") {
+    event.preventDefault();
+    navigateByArrow(1);
+  }
+});
+
 showTheme(savedTheme() ?? (systemDark.matches ? "dark" : "light"));
-sync();
+await sync();
 render({ focus: lock.isLocked() || parseRoute(location.hash).name === "form" });
