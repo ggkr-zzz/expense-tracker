@@ -31,6 +31,7 @@ Today is fixed to **Wednesday 8 April 2026**. Enter these five expenses (the bro
 | Categories | Health $4.00 (55%), Food $2.30 (31%), Transport $1.00 (14%); the other four $0.00; shares add to 100 |
 | Filter: Food, 6 to 7 April | Apple, Lunch · 2 of 5 · $2.10 |
 | Add search `APP` | Apple only. Dashboard totals unchanged |
+| Add custom category `Coffee beans` | It appears in the category list, add/edit form, filter and chart table. With no expenses it is listed at $0.00 and no pie slice is drawn. |
 | Reload | Everything above still holds |
 | Edit Tea to $0.30, Other; reload | Today $0.30 · Week $2.40 · Month $3.40 · All time $7.40. Food $2.10, Other $0.30. Tea keeps its place and its id |
 | Delete Tea: cancel | Tea is still there |
@@ -50,8 +51,9 @@ Further cases with fixed answers:
 | `0.10` plus `0.20` | $0.30 |
 | Two expenses on one date | The one created last is listed first, and editing the other does not move it |
 | Description `<img src=x onerror=...> <b>bold</b>` | Shown as those characters; no image or bold element is created |
+| Custom category names: blank, duplicate of Food, duplicate differing only by case, 31 characters | Refused without clearing the field |
 | A second tab adds an expense, then this tab adds one | Both are kept |
-| Saved text is `{broken` | The app explains, shows the text, writes nothing, and starting over keeps a backup |
+| Saved ledger text or saved custom category text is `{broken` | The app explains, shows the text, writes nothing, and starting over keeps a backup |
 
 ## Where each check runs
 
@@ -59,6 +61,7 @@ Further cases with fixed answers:
 |---|---|---|
 | Money, dates, week and month boundaries, time zones | yes | |
 | Ordering, filters, totals, category totals, shares | yes | acceptance pass |
+| Custom category validation, storage, form options, filter options and zero-value chart row | yes | acceptance pass |
 | Stored format: what is refused, what is never overwritten | yes | acceptance pass |
 | Known-answer walkthrough | yes (`tests/acceptance.test.js`) | acceptance pass, through the real controls |
 | Form validation messages, focus, values kept | | acceptance pass |
@@ -82,6 +85,8 @@ The seven colours in `docs/product.md` were measured against the backgrounds the
 | Colours below 3:1 against the background | Transport, Bills, Shopping, Entertainment | none |
 
 Neighbours pass, but a pie puts any two categories side by side once some have no spending, and several of those pairs do not separate (Transport and Shopping; Bills and Entertainment for colour-blind readers). No seven-colour set passes for every pair. That is why the chart never relies on colour: key letters, the ordered table with exact figures, 2 px gaps and linked highlighting carry identity. Keep those if the colours change, and re-measure any new colour the same way.
+
+Custom categories use the same neutral colour as Other. That avoids adding unvalidated colours, and the category name and key in the table carry identity.
 
 ## Deployment on Vercel
 
@@ -117,6 +122,26 @@ Each deployment URL is a separate origin with its own browser storage. Expenses 
 - The verification log below says what was run, with results, and what was not verified.
 
 ## Verification log
+
+### 2026-11-29 — custom categories
+
+Run on macOS with Node 26.13.1, npm 11.20.0 and Chrome 158.
+
+| What was run | Result |
+|---|---|
+| `npm test` | 87 of 87 tests pass |
+| `npm run test:e2e`, acceptance pass including custom category creation and too-long category refusal | 157 of 157 checks pass |
+| `npm run test:e2e`, keyboard pass | 13 of 13 checks pass |
+| `npm run test:e2e`, edge cases | 13 of 13 checks pass |
+| `node tests/e2e/run.js --screenshots screenshots` | 80 saved: 10 views x 2 themes x 4 widths |
+| Screenshot spot-check | Categories page at 320 px light and desktop dark; dashboard at phone light; add form at 320 px dark |
+| Independent review | Found that `maxlength` could truncate too-long category names before validation; fixed and reran `npm test` and `npm run test:e2e` |
+
+Not verified:
+
+- **Deployment.** Nothing has been deployed from this machine. Run the deployed checks above on the first Vercel preview.
+- **Other browsers and real devices.** Only Chrome on macOS was used.
+- **Assistive technology.** Labels, roles, focus order and keyboard operation were checked by script. No screen reader was used, and forced-colours mode was not tried.
 
 ### 2026-11-26 — first build
 

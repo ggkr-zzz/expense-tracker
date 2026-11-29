@@ -446,11 +446,12 @@ async function takeScreenshots(browser, base, directory) {
     phone: { width: 390, height: 844, deviceScaleFactor: 2, mobile: true },
     narrow: { width: 320, height: 640, deviceScaleFactor: 2, mobile: true },
   };
-  const views = { locked: "#/", "locked-error": "#/", dashboard: "#/", expenses: "#/expenses", form: "#/add", "form-errors": "#/add", edit: "#/edit/8", delete: "#/expenses", empty: "#/" };
+  const views = { locked: "#/", "locked-error": "#/", dashboard: "#/", expenses: "#/expenses", categories: "#/categories", form: "#/add", "form-errors": "#/add", edit: "#/edit/8", delete: "#/expenses", empty: "#/" };
   const url = (profile, hash) => `${base}/public/index.html?profile=${profile}&today=${TODAY}${hash}`;
 
   await tab.open(url("shots", "#/"));
   await tab.evaluate(`localStorage.setItem("expense-tracker.shots.ledger.v1", ${JSON.stringify(JSON.stringify(ledger))})`);
+  await tab.evaluate(`localStorage.setItem("expense-tracker.shots.categories.v1", ${JSON.stringify(JSON.stringify(["Coffee beans"]))})`);
 
   for (const theme of ["light", "dark"]) {
     await tab.evaluate(`localStorage.setItem("expense-tracker.theme", "${theme}")`);

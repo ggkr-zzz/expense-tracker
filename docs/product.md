@@ -12,12 +12,12 @@ A person opens the site, records an expense in one short form, sees how much the
 | Storage | `localStorage` in the visitor's browser. One browser profile on one origin holds one ledger. No account, no server, no sync. |
 | Currency | One currency, AUD, shown as `$1,234.50` (`en-AU`). |
 | Week | Monday to Sunday. |
-| Categories | Food, Transport, Bills, Shopping, Entertainment, Health, Other. Fixed list. |
+| Categories | Food, Transport, Bills, Shopping, Entertainment, Health, Other are built in. The visitor can add custom categories. Built-ins cannot be removed. |
 | Theme | Light and dark. The first visit follows the operating system; the toggle stores an explicit choice. |
 | PIN | The site asks for a four-digit PIN before it shows anything. The PIN is a constant in the code. It is a privacy screen, not security: see "PIN page". |
 | Runtime | Static files only. No framework, no build step, no dependencies, no third-party requests. |
 
-Currency, locale, week start, categories and limits are constants in `public/js/config.js`.
+Currency, locale, week start, built-in categories and limits are constants in `public/js/config.js`.
 
 ## Data
 
@@ -29,9 +29,9 @@ An expense is `{ id, amountCents, date, description, category }`.
 | `amountCents` | Integer from 1 to 100,000,000 ($0.01 to $1,000,000.00). |
 | `date` | Local calendar date as `YYYY-MM-DD`, from 2000-01-01 to 2099-12-31. Future dates are allowed. |
 | `description` | 1 to 100 characters after trimming and collapsing whitespace. |
-| `category` | One of the seven category names. |
+| `category` | One of the built-in category names or a saved custom category. |
 
-The ledger is `{ version: 1, nextId, expenses }`, stored as JSON under `expense-tracker.ledger.v1`. The theme choice is stored separately under `expense-tracker.theme`.
+The ledger is `{ version: 1, nextId, expenses }`, stored as JSON under `expense-tracker.ledger.v1`. Custom categories are stored separately as a JSON array of names under `expense-tracker.categories.v1`; with `?profile=<name>`, the same profile prefix is used for both the ledger and categories. The theme choice is stored separately under `expense-tracker.theme`.
 
 ## Rules
 
@@ -42,6 +42,8 @@ The ledger is `{ version: 1, nextId, expenses }`, stored as JSON under `expense-
 **Order.** Newest first: expense date descending, then `id` descending. The dashboard's recent list and the full list use the same order.
 
 **Totals.** Today is expenses dated today. This week is Monday to Sunday containing today. This month is the calendar month containing today. All time is everything. A future-dated expense counts in a period it falls inside. Totals and the chart always use the whole ledger; filters never change them.
+
+**Categories.** A custom category name is 1 to 30 characters after trimming and collapsing whitespace. It cannot duplicate a built-in or custom category, ignoring case. Up to 12 custom categories can be added. Custom categories can be used for new and edited expenses, filters and the chart. They cannot be renamed or removed in v1, because saved expenses may depend on them.
 
 **Filters.** Description search is a case-insensitive substring match. Category, start date and end date narrow the list; all active filters apply together, either date bound works alone, and both ends are inclusive. A start date after the end date shows an explanation and no rows. One action clears every filter. Filters stay in place while moving between views and reset on reload. The list reports how many expenses match and their sum.
 
@@ -54,7 +56,7 @@ The ledger is `{ version: 1, nextId, expenses }`, stored as JSON under `expense-
 | Invalid form input | Message beside the field, focus moves to the first problem, every typed value stays. |
 | Write fails (storage full or refused) | The form stays open with its values and says the change was not saved. Stored data is untouched. |
 | Storage blocked by the browser | A standing notice says expenses cannot be saved. Saving fails as above. |
-| Saved data unreadable (bad JSON, unknown version, invalid record) | Normal views are replaced by a notice. The saved text is shown and left untouched, and no write can happen. The owner can start a new ledger, which first copies the old text to `expense-tracker.ledger.v1.backup-<timestamp>`. |
+| Saved data unreadable (bad JSON, unknown version, invalid record, invalid custom category list) | Normal views are replaced by a notice. The saved text is shown and left untouched, and no write can happen. The owner can start a new ledger or category list, which first copies the old text to a `.backup-<timestamp>` storage entry. |
 | Edit link for an expense that no longer exists | A message and a link back, no form. |
 
 ## PIN page
@@ -70,11 +72,13 @@ Every new tab opens on a page that asks for the PIN, whatever address was reques
 
 ## Views
 
-Navigation uses the URL hash, so Back, Forward, reload and direct links work on any static host: `#/`, `#/expenses`, `#/add`, `#/edit/<id>`.
+Navigation uses the URL hash, so Back, Forward, reload and direct links work on any static host: `#/`, `#/expenses`, `#/categories`, `#/add`, `#/edit/<id>`.
 
 **Dashboard (`#/`).** Four totals (Today, This week, This month, All time), each with the dates it covers. The category chart. The five most recent expenses with a link to the full list. An empty ledger shows zero totals, no chart, and an invitation to add the first expense.
 
 **Expenses (`#/expenses`).** Search, category, start date and end date controls, a clear action, the match count and sum, then every matching expense with its date, description, category and amount, plus Edit and Delete. Separate empty states for "no expenses yet" and "nothing matches".
+
+**Categories (`#/categories`).** A short form adds a custom category. The page lists built-in and custom categories, with the chart key and swatch each one uses. Duplicate, blank and too-long names are refused without clearing what was typed.
 
 **Form (`#/add`, `#/edit/<id>`).** One form for both. Fields: amount, date, description, category. A new expense defaults to today and has no category selected. An edit opens with all four values filled in. Save writes and returns to the view the form was opened from; Cancel returns there without writing. Opened from a direct link, both return to the dashboard.
 
@@ -84,9 +88,9 @@ Navigation uses the URL hash, so Back, Forward, reload and direct links work on 
 
 ## Category chart
 
-A pie chart of all-time spending is an explicit requirement. Colour alone cannot identify seven slices for colour-blind readers, so identity never depends on it.
+A pie chart of all-time spending is an explicit requirement. Colour alone cannot identify every slice for colour-blind readers, so identity never depends on it.
 
-- Slices run clockwise from 12 o'clock, largest first, and the table beside the chart lists categories in the same order with a colour swatch, a key letter, the exact amount and the share. The table lists all seven categories, including those at $0.00, and a total row. It is the text equivalent of the chart.
+- Slices run clockwise from 12 o'clock, largest first, and the table beside the chart lists categories in the same order with a colour swatch, a key letter, the exact amount and the share. The table lists all built-in and custom categories, including those at $0.00, and a total row. It is the text equivalent of the chart.
 - Each slice of 4% or more carries its key letter (F, T, B, S, E, H, O) outside the pie. Slices are separated by a 2 px gap in the background colour. Pointing at a slice or a table row highlights both.
 - Shares are whole percentages that always add up to 100. A category with spending whose share rounds to nothing shows `<1%`.
 - A colour belongs to its category, never to its rank. Six categories use slots 1 to 6 of the palette below; Other is a neutral grey.
@@ -101,7 +105,7 @@ A pie chart of all-time spending is an explicit requirement. Colour alone cannot
 | Health | `#008a17` | `#0aac23` |
 | Other | `#666666` | `#9c9c9c` |
 
-These values were checked against the chart backgrounds (`#ffffff` light, `#191919` dark) for lightness, chroma, colour-blind separation of neighbours and contrast. Do not change one without re-running that check; see `docs/delivery.md`.
+Custom categories use the same neutral swatch as Other. These values were checked against the chart backgrounds (`#ffffff` light, `#191919` dark) for lightness, chroma, colour-blind separation of neighbours and contrast. Do not change one without re-running that check; see `docs/delivery.md`.
 
 ## Look and accessibility
 
@@ -120,7 +124,7 @@ These values were checked against the chart backgrounds (`#ffffff` light, `#1919
 
 ## Out of scope for v1
 
-Accounts and sync, multiple currencies, custom categories, budgets, recurring expenses, import and export, keyboard shortcuts, offline install.
+Accounts and sync, multiple currencies, budgets, recurring expenses, category rename/delete, import and export, keyboard shortcuts, offline install.
 
 ## Requirement traceability
 
@@ -133,8 +137,8 @@ Accounts and sync, multiple currencies, custom categories, budgets, recurring ex
 | Filter by date range and category; searchable list | Rules → Filters; Expenses view |
 | Persist locally across refresh and reopen | Decisions → Storage; Rules → Persistence, Failures |
 | Totals: today, this week, this month, all time | Rules → Totals; Dashboard |
-| Assign category; total by category; pie chart | Data; Category chart |
-| Views: dashboard, expense list, expense form | Views |
+| Assign category; add category; total by category; pie chart | Data; Rules → Categories; Category chart |
+| Views: dashboard, expense list, category list, expense form | Views |
 | Terminal look, optional dark mode | Decisions → Form factor, Theme; Look and accessibility |
 | A PIN page before entering the site, PIN hardcoded | Decisions → PIN; PIN page |
 | Deploy on Vercel | `docs/delivery.md` → Deployment |

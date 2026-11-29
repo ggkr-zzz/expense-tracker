@@ -8,6 +8,7 @@ test("known routes", () => {
   assert.deepEqual(parseRoute("#"), { name: "dashboard" });
   assert.deepEqual(parseRoute("#/"), { name: "dashboard" });
   assert.deepEqual(parseRoute("#/expenses"), { name: "expenses" });
+  assert.deepEqual(parseRoute("#/categories"), { name: "categories" });
   assert.deepEqual(parseRoute("#/add"), { name: "form", id: null });
   assert.deepEqual(parseRoute("#/edit/1"), { name: "form", id: 1 });
   assert.deepEqual(parseRoute("#/edit/42"), { name: "form", id: 42 });

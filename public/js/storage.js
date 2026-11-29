@@ -2,6 +2,7 @@
 // instead of throwing, and nothing here ever overwrites data it could not read.
 
 import { STORAGE_PREFIX } from "./config.js";
+import { parseCustomCategories, serializeCustomCategories } from "./categories.js";
 import { emptyLedger, parseLedger, serializeLedger } from "./ledger.js";
 
 const PROFILE = /^[a-z0-9-]{1,24}$/;
@@ -9,7 +10,7 @@ const PROFILE = /^[a-z0-9-]{1,24}$/;
 /** `profile` selects a separate ledger (see docs/product.md, "URL parameters"). */
 export function storageKeys(profile = null) {
   const base = profile && PROFILE.test(profile) ? `${STORAGE_PREFIX}.${profile}` : STORAGE_PREFIX;
-  return { ledger: `${base}.ledger.v1`, theme: `${STORAGE_PREFIX}.theme` };
+  return { ledger: `${base}.ledger.v1`, categories: `${base}.categories.v1`, theme: `${STORAGE_PREFIX}.theme` };
 }
 
 /** window.localStorage (or sessionStorage), or null when the browser blocks it. */
@@ -37,8 +38,10 @@ function writeFailure(error) {
  * update() -> { ok: true, ledger, ...whatever the change returned }
  *           | { ok: false, status, reason }
  */
-export function createLedgerStore(storage, key) {
-  function load() {
+export function createLedgerStore(storage, key, options = {}) {
+  const getCategoryNames = options.categoryNames ?? (() => undefined);
+
+  function load(categoryNames = getCategoryNames()) {
     if (!storage) return { status: "unavailable", reason: BLOCKED };
     let raw;
     try {
@@ -46,7 +49,7 @@ export function createLedgerStore(storage, key) {
     } catch {
       return { status: "unavailable", reason: BLOCKED };
     }
-    const parsed = parseLedger(raw);
+    const parsed = parseLedger(raw, categoryNames);
     if (!parsed.ok) return { status: "unreadable", reason: parsed.reason, raw };
     return { status: "ok", ledger: parsed.ledger, raw };
   }
@@ -86,6 +89,55 @@ export function createLedgerStore(storage, key) {
       const backupKey = raw === null ? null : `${key}.backup-${timestamp}`;
       if (backupKey) storage.setItem(backupKey, raw);
       storage.setItem(key, serializeLedger(emptyLedger()));
+      return { ok: true, backupKey };
+    } catch (error) {
+      return { ok: false, reason: writeFailure(error) };
+    }
+  }
+
+  return { load, update, startOver };
+}
+
+export function createCategoryStore(storage, key) {
+  function load() {
+    if (!storage) return { status: "unavailable", reason: BLOCKED };
+    let raw;
+    try {
+      raw = storage.getItem(key);
+    } catch {
+      return { status: "unavailable", reason: BLOCKED };
+    }
+    const parsed = parseCustomCategories(raw);
+    if (!parsed.ok) return { status: "unreadable", reason: parsed.reason, raw };
+    return { status: "ok", categories: parsed.categories, raw };
+  }
+
+  function write(categories) {
+    try {
+      storage.setItem(key, serializeCustomCategories(categories));
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, reason: writeFailure(error) };
+    }
+  }
+
+  function update(change) {
+    const current = load();
+    if (current.status !== "ok") return { ok: false, status: current.status, reason: current.reason };
+    const changed = change(current.categories);
+    if (!changed?.ok && changed?.error) return { ok: false, status: "invalid", reason: changed.error };
+    const written = write(changed.categories);
+    if (!written.ok) return { ok: false, status: "write-failed", reason: written.reason };
+    return { ok: true, ...changed };
+  }
+
+  function startOver(timestamp = Date.now()) {
+    if (!storage) return { ok: false, reason: BLOCKED };
+    try {
+      const raw = storage.getItem(key);
+      const backupKey = raw === null ? null : `${key}.backup-${timestamp}`;
+      if (backupKey) storage.setItem(backupKey, raw);
+      storage.setItem(key, serializeCustomCategories([]));
       return { ok: true, backupKey };
     } catch (error) {
       return { ok: false, reason: writeFailure(error) };

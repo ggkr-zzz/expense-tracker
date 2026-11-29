@@ -3,7 +3,8 @@
 // User text only ever reaches the page as text nodes, never as markup.
 
 import { pieSlices, rankByAmount } from "./chart.js";
-import { CATEGORIES, CURRENCY, MAX_DATE, MAX_DESCRIPTION_LENGTH, MIN_DATE, RECENT_COUNT } from "./config.js";
+import { addCategory, buildCategoryList, categoryNames } from "./categories.js";
+import { CURRENCY, MAX_DATE, MAX_DESCRIPTION_LENGTH, MIN_DATE, RECENT_COUNT } from "./config.js";
 import { isValidDate, localISODate } from "./dates.js";
 import {
   NO_FILTERS,
@@ -24,7 +25,7 @@ import {
 import { createLock } from "./lock.js";
 import { centsToInput, formatCents } from "./money.js";
 import { parseRoute } from "./routes.js";
-import { browserStorage, createLedgerStore, storageKeys } from "./storage.js";
+import { browserStorage, createCategoryStore, createLedgerStore, storageKeys } from "./storage.js";
 
 // ---- setup -----------------------------------------------------------------------------
 
@@ -43,9 +44,9 @@ const params = new URLSearchParams(location.search);
 const todayOverride = isValidDate(params.get("today")) ? params.get("today") : null;
 const keys = storageKeys(params.get("profile"));
 const storage = browserStorage();
-const store = createLedgerStore(storage, keys.ledger);
 const lock = createLock(browserStorage("sessionStorage")); // the PIN page; see config.js
-const categoryByName = new Map(CATEGORIES.map((category) => [category.name, category]));
+const categoryStore = createCategoryStore(storage, keys.categories);
+const store = createLedgerStore(storage, keys.ledger, { categoryNames: () => categoryNames(state.customCategoryNames) });
 
 const currentDate = () => todayOverride ?? localISODate(new Date());
 
@@ -53,7 +54,12 @@ const state = {
   status: "ok", // "ok" | "unreadable" | "unavailable"
   reason: "",
   raw: null, // the stored text the screen was last drawn from
+  categoryRaw: null,
+  unreadableKind: "ledger",
   ledger: emptyLedger(),
+  customCategoryNames: [],
+  categories: buildCategoryList(),
+  categoryByName: new Map(buildCategoryList().map((category) => [category.name, category])),
   today: currentDate(),
   filters: { ...NO_FILTERS },
   returnTo: "#/", // where Save and Cancel go: the last dashboard or list view
@@ -62,15 +68,30 @@ const state = {
 
 /** Re-reads storage and the date. True when what is on screen is now out of date. */
 function sync() {
-  const loaded = store.load();
+  const loadedCategories = categoryStore.load();
+  const names = loadedCategories.status === "ok" ? categoryNames(loadedCategories.categories) : categoryNames();
+  const loaded = loadedCategories.status === "ok" ? store.load(names) : loadedCategories;
   const today = currentDate();
   const raw = loaded.raw ?? null;
+  const categoryRaw = loadedCategories.raw ?? null;
   const reason = loaded.reason ?? "";
-  const changed = loaded.status !== state.status || raw !== state.raw || reason !== state.reason || today !== state.today;
+  const unreadableKind = loadedCategories.status === "ok" ? "ledger" : "categories";
+  const changed =
+    loaded.status !== state.status ||
+    raw !== state.raw ||
+    categoryRaw !== state.categoryRaw ||
+    reason !== state.reason ||
+    unreadableKind !== state.unreadableKind ||
+    today !== state.today;
   state.status = loaded.status;
   state.reason = reason;
   state.raw = raw;
+  state.categoryRaw = categoryRaw;
+  state.unreadableKind = unreadableKind;
   state.ledger = loaded.status === "ok" ? loaded.ledger : emptyLedger();
+  state.customCategoryNames = loadedCategories.status === "ok" ? loadedCategories.categories : [];
+  state.categories = buildCategoryList(state.customCategoryNames);
+  state.categoryByName = new Map(state.categories.map((category) => [category.name, category]));
   state.today = today;
   return changed;
 }
@@ -162,7 +183,7 @@ function tile(key, label, cents, detail) {
 function expenseRow(expense) {
   const amount = formatCents(expense.amountCents);
   const name = `${expense.description}, ${amount}, ${expense.date}`;
-  const { slug } = categoryByName.get(expense.category);
+  const { slug } = state.categoryByName.get(expense.category);
   // Two groups, so a narrow screen can show two lines (description and amount, then the rest).
   // On a wide screen the groups dissolve and the five cells line up in columns: see styles.css.
   return h(
@@ -195,7 +216,7 @@ function expenseRow(expense) {
 
 function categoryChart(expenses) {
   const ranked = rankByAmount(
-    categoryTotals(expenses).map(({ category, cents }) => ({ ...categoryByName.get(category), cents })),
+    categoryTotals(expenses, categoryNames(state.customCategoryNames)).map(({ category, cents }) => ({ ...state.categoryByName.get(category), cents })),
   );
   const slices = pieSlices(ranked, { r: 50, labelR: 61 });
   const percentOf = new Map(slices.map((slice) => [slice.name, slice.percent]));
@@ -332,7 +353,7 @@ function expensesView() {
     "select",
     { id: "filter-category" },
     h("option", { value: "" }, "all"),
-    CATEGORIES.map(({ name }) => h("option", { value: name }, name)),
+    state.categories.map(({ name }) => h("option", { value: name }, name)),
   );
   const from = h("input", { id: "filter-from", type: "date", min: MIN_DATE, max: MAX_DATE });
   const to = h("input", { id: "filter-to", type: "date", min: MIN_DATE, max: MAX_DATE });
@@ -398,6 +419,68 @@ function expensesView() {
   };
 }
 
+function categoriesView() {
+  const name = h("input", { id: "new-category", name: "new-category", type: "text", autocomplete: "off", required: true, "aria-describedby": "category-name-error" });
+  const error = h("p", { class: "error", id: "category-name-error" });
+  const formError = h("p", { class: "error", id: "category-save-error", role: "alert" });
+
+  function save(event) {
+    event.preventDefault();
+    const result = categoryStore.update((categories) => addCategory(categories, name.value));
+    error.textContent = "";
+    formError.textContent = "";
+    name.removeAttribute("aria-invalid");
+    if (!result.ok) {
+      if (result.status === "invalid") {
+        error.textContent = result.reason;
+        name.setAttribute("aria-invalid", "true");
+        name.focus();
+      } else {
+        formError.textContent = `Not saved. ${result.reason}`;
+      }
+      return;
+    }
+    sync();
+    announce(`Added category ${result.name}.`);
+    render();
+    byId("new-category")?.focus();
+  }
+
+  const items = state.categories.map((category) =>
+    h(
+      "li",
+      { class: "category-item" },
+      h("span", { class: `swatch c-${category.slug}`, "aria-hidden": "true" }),
+      h("span", { class: "key", "aria-hidden": "true" }, category.key),
+      h("span", { class: "category-name" }, category.name),
+      h("span", { class: "category-kind" }, category.custom ? "custom" : "built-in"),
+    ),
+  );
+
+  return {
+    title: "Categories",
+    focus: name,
+    nodes: [
+      heading("Categories"),
+      panel(
+        "Add category",
+        h(
+          "form",
+          { class: "expense-form", id: "category-form", novalidate: true, onsubmit: save },
+          field("Category name", name, error),
+          formError,
+          h("div", { class: "actions" }, h("button", { type: "submit", class: "btn primary", id: "save-category" }, "add category")),
+        ),
+      ),
+      panel(
+        "All categories",
+        h("p", { class: "summary" }, "Built-in categories stay available. Custom categories can be used on new and edited expenses."),
+        h("ul", { class: "category-list" }, items),
+      ),
+    ],
+  };
+}
+
 function formView(id) {
   const editing = id !== null;
   const expense = editing ? findExpense(state.ledger, id) : null;
@@ -420,7 +503,7 @@ function formView(id) {
       "select",
       { id: "category", name: "category", required: true, "aria-describedby": "category-error" },
       h("option", { value: "" }, "choose…"),
-      CATEGORIES.map(({ name }) => h("option", { value: name }, name)),
+      state.categories.map(({ name }) => h("option", { value: name }, name)),
     ),
   };
   const errors = Object.fromEntries(Object.keys(controls).map((name) => [name, h("p", { class: "error", id: `${name}-error` })]));
@@ -437,7 +520,7 @@ function formView(id) {
     event.preventDefault();
     if (saved) return; // a second Enter or click before the view changes must not save twice
     const draft = Object.fromEntries(Object.entries(controls).map(([name, control]) => [name, control.value]));
-    const result = validateDraft(draft);
+    const result = validateDraft(draft, categoryNames(state.customCategoryNames));
 
     formError.textContent = "";
     for (const [name, control] of Object.entries(controls)) {
@@ -537,28 +620,29 @@ function unreadableView() {
   saved.value = state.raw ?? "";
 
   async function startOver() {
+    const thing = state.unreadableKind === "categories" ? "category list" : "ledger";
     const confirmed = await ask({
-      title: "Start a new ledger?",
+      title: `Start a new ${thing}?`,
       detail: "The saved data will first be copied to a backup entry in this browser's storage. Nothing is deleted.",
-      action: "start a new ledger",
+      action: `start a new ${thing}`,
     });
     if (!confirmed) return;
-    const result = store.startOver();
+    const result = (state.unreadableKind === "categories" ? categoryStore : store).startOver();
     sync();
     render({ focus: true });
     if (!result.ok) announce(`Could not start over. ${result.reason}`);
-    else if (result.backupKey) announce(`Started a new ledger. The old data is kept under ${result.backupKey}.`);
-    else announce("Started a new ledger.");
+    else if (result.backupKey) announce(`Started a new ${thing}. The old data is kept under ${result.backupKey}.`);
+    else announce(`Started a new ${thing}.`);
   }
 
   return {
     title: "Saved data unreadable",
     nodes: [
-      heading("Saved expenses could not be read"),
+      heading("Saved data could not be read"),
       h("p", { id: "unreadable-reason" }, state.reason),
       h("p", {}, "Nothing has been changed or deleted, and nothing will be saved until this is resolved."),
       h("details", {}, h("summary", {}, "show the saved data"), saved),
-      h("p", {}, h("button", { type: "button", class: "btn danger", id: "start-over", onclick: startOver }, "start a new ledger")),
+      h("p", {}, h("button", { type: "button", class: "btn danger", id: "start-over", onclick: startOver }, `start a new ${state.unreadableKind === "categories" ? "category list" : "ledger"}`)),
     ],
   };
 }
@@ -606,6 +690,7 @@ function render({ focus = false } = {}) {
   else if (state.status === "unreadable") view = unreadableView();
   else if (route.name === "dashboard") view = dashboardView();
   else if (route.name === "expenses") view = expensesView();
+  else if (route.name === "categories") view = categoriesView();
   else if (route.name === "form") view = formView(route.id);
   else view = notFoundView();
 
@@ -692,7 +777,7 @@ window.addEventListener("hashchange", () => {
 
 window.addEventListener("storage", (event) => {
   if (event.key === keys.theme || event.key === null) showTheme(savedTheme() ?? (systemDark.matches ? "dark" : "light"));
-  if (event.key === keys.ledger || event.key === null) refresh();
+  if (event.key === keys.ledger || event.key === keys.categories || event.key === null) refresh();
 });
 
 document.addEventListener("visibilitychange", () => {
